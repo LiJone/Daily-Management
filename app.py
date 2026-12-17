@@ -368,6 +368,8 @@ class App(SettingsPanel, UpdateUI):
         self.engine = Engine(self.config, HOME, lambda kind, value: self.events.put((kind, value)), simulate)
         self.worker = threading.Thread(target=self.engine.run, daemon=False)
         self.worker.start()
+        if not simulate:
+            self.root.iconify()
 
     def stop(self):
         if self.engine:
