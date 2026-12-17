@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     tags: ['v*']
+    branches: ['main']
+    paths: ['app_paths.py', '.github/workflows/windows-release.yml']
 permissions:
   contents: write
 jobs:
@@ -29,17 +31,24 @@ jobs:
         with:
           name: Windows-installer
           path: installers/*
-      - name: Draft release
-        if: github.ref_type == 'tag'
+      - name: Publish versioned update
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release view "$env:RELEASE_TAG" *> $null
+          $version = python -c "from app_paths import VERSION; print(VERSION)"
+          $tag = "v$version"
+          $files = Get-ChildItem installers -File | Where-Object { $_.Name -match "-$([regex]::Escape($version))\.(exe|zip)$" }
+          $sums = $files | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          $sums | Set-Content "installers/SHA256SUMS-$version.txt" -Encoding utf8
+          gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            Write-Host 'Release already exists; keep its reviewed assets unchanged.'
-          } else {
-            gh release create "$env:RELEASE_TAG" installers/*.exe installers/*.zip --draft --verify-tag --title "$env:RELEASE_TAG" --notes-file packaging/RELEASE_NOTES.md
-            if ($LASTEXITCODE -ne 0) { throw 'Draft release creation failed' }
+            Write-Host 'Version already exists; preserve published assets. Bump VERSION for a new update.'
+            exit 0
           }
+          gh release create $tag installers/*.exe installers/*.zip installers/*.txt --draft --target '${{ github.sha }}' --title "日常管家 $tag" --notes-file packaging/RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
+          $release = gh release view $tag --json assets | ConvertFrom-Json
+          if (-not ($release.assets | Where-Object name -eq "DailyManager-Setup-$version.exe")) { throw 'Installer asset missing' }
+          gh release edit $tag --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

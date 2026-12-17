@@ -72,9 +72,26 @@ class RunLog:
         self.callback('log', line)
 
     def raw(self, source: str, line: str) -> None:
-        level = ('ERROR' if ERROR_LEVEL.search(line) else
-                 'WARNING' if WARN_LEVEL.search(line) else
-                 'INFO' if LOG_HEADER.search(line) else self.levels.get(source, 'INFO'))
+        # CLI JSON contains keys such as error:null; keys are not log levels.
+        clean = re.sub(r'\x1b\[[0-9;]*m', '', line).strip()
+        record = None
+        try:
+            value = json.loads(clean)
+            if isinstance(value, dict) and value.get('schema') == 1 and 'status' in value:
+                record = value
+        except ValueError:
+            pass
+        if record is not None:
+            def failed(item):
+                return (item.get('status') in ('failed', 'failure', 'error')
+                        or item.get('exit_code') not in (None, 0)
+                        or bool(item.get('error')) or bool(item.get('lock_error')))
+            accounts = (record.get('rotation') or {}).get('accounts', [])
+            level = 'ERROR' if failed(record) or any(failed(a) for a in accounts) else 'INFO'
+        else:
+            level = ('ERROR' if ERROR_LEVEL.search(clean) else
+                     'WARNING' if WARN_LEVEL.search(clean) else
+                     'INFO' if LOG_HEADER.search(clean) else self.levels.get(source, 'INFO'))
         self.levels[source] = level
         self.write(level, line, source)
 
