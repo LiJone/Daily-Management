@@ -230,6 +230,31 @@ def zzz_records_ok(root: Path, instance: str, started: float) -> tuple[bool, str
     return True, '已启用应用均有当前游戏日成功记录'
 
 
+def decode_cli_output(data: bytes) -> str:
+    """Some Windows launchers emit GB18030 despite PYTHONIOENCODING."""
+    for encoding in ('utf-8-sig', 'gb18030'):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            pass
+    return data.decode('utf-8', errors='replace')
+
+
+def zzz_recovered_wait_errors(lines) -> int:
+    """Only forgive the known loading probe when this source later proves recovery."""
+    recovered = 0
+    successful_sources = set()
+    for source, line in reversed(lines):
+        clean = re.sub(r'\x1b\[[0-9;]*m', '', line)
+        if re.search(r'\[INFO\].*指令\[\s*等待大世界画面\s*\]\s*执行成功\s+返回状态\s+大世界', clean):
+            successful_sources.add(source)
+        elif ERROR_LEVEL.search(clean):
+            if source in successful_sources and re.search(
+                    r'\[ERROR\].*指令\[\s*等待大世界画面\s*\]\s*执行失败\s+返回状态\s+未到达大世界\s*$', clean):
+                recovered += 1
+    return recovered
+
+
 class Engine:
     def __init__(self, config: dict, home: Path, callback=None, simulate=False):
         self.config = copy.deepcopy(config)
@@ -355,6 +380,7 @@ class Engine:
         finally:
             self.summary['ended'] = datetime.now().astimezone().isoformat()
             self.summary['error_lines'] = self.log.error_count
+            self.summary['recovered_error_lines'] = self.recovered_errors
             save_json(self.folder / 'summary.json', self.summary)
             self.log.close()
             self.callback('done', self.summary)
@@ -405,7 +431,7 @@ class Engine:
                         raise TimeoutError(f'{name}超过时间限制')
                     self.sleep(1)
             tail.poll(final=True)
-            text = capture.read_text(encoding='utf-8', errors='replace')
+            text = decode_cli_output(capture.read_bytes())
             for line in text.splitlines():
                 self.log.raw(name + '-stdout', line)
             if proc.returncode != 0:
@@ -425,7 +451,12 @@ class Engine:
                 ok, why = zzz_records_ok(root, c['zzz_instance'], time.time())
                 if not ok:
                     raise RuntimeError('绝区零完成核验失败：' + why)
-            if self.log.error_count > errors_before:
+                recovered = zzz_recovered_wait_errors(
+                    tail.lines + [(name + '-stdout', line) for line in text.splitlines()])
+                self.recovered_errors += recovered
+                if recovered:
+                    self.log.write('WARNING', f'绝区零加载重试已恢复：{recovered} 条错误日志已有同源后续成功证据；完成记录核验通过。原始错误仍保留。')
+            if self.log.error_count - errors_before > (0 if star else recovered):
                 raise RuntimeError(f'{name}本轮日志含错误，已停止队列，请检查 errors.log')
         finally:
             if star and proc and proc.poll() is None:

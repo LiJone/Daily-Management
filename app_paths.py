@@ -3,7 +3,7 @@ from pathlib import Path
 import shutil
 import sys
 
-VERSION = '2.2.2'
+VERSION = '2.2.3'
 DEFAULT_REPOSITORY = 'LiJone/Daily-Management'
 APP_DIR = Path(sys.executable).parent if getattr(sys, 'frozen', False) else Path(__file__).parent
 DATA_DIR = Path(os.environ.get('DAILY_MANAGER_DATA_DIR', str(Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'DailyGameManager')))
@@ -18,3 +18,4 @@ def prepare_data():
             if (APP_DIR / name).is_dir():
                 shutil.copytree(APP_DIR / name, DATA_DIR / name, dirs_exist_ok=True)
     return DATA_DIR
+
